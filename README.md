@@ -106,6 +106,7 @@ python3 -m unittest discover -s tests -v
 ├── examples/complaint-radar.json     # 验收配置示例
 ├── research/complaint-radar-top10.md # 立项时的需求调研与验证实验设计
 ├── AGENTS.md                         # 给 AI 协作者的项目规则
+├── LICENSE                           # MIT 开源许可证
 └── .github/FUNDING.yml
 ```
 
@@ -131,4 +132,4 @@ python3 -m unittest discover -s tests -v
 
 ## 许可证
 
-仓库目前没有 LICENSE 文件，未声明开源许可证。
+本项目采用 [MIT License](LICENSE) 开源。
