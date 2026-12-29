@@ -590,6 +590,11 @@ class AgentProofTests(unittest.TestCase):
             ".netrc",
             ".pypirc",
             "service-account.json",
+            "secret.json",
+            "app_secret.json",
+            "my-secret.json",
+            "credential.yaml",
+            "gcp-credential.json",
             "nested/cert.pfx",
             "keys/store.jks",
             "keys/app.keystore",
@@ -615,9 +620,17 @@ class AgentProofTests(unittest.TestCase):
             ("bearer", "Bearer " + "eySampleTokenValue123456"),
             ("jwt", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
             ("stripe_live", "sk_live_" + "51SyntheticTestToken123456"),
+            ("stripe_live_dash", "sk_live_" + "51Synth_Test-Token_123456"),
             ("stripe_test", "sk_test_" + "51SyntheticTestToken654321"),
+            ("stripe_test_dash", "sk_test_" + "51Synth-Test_Token-654321"),
             ("webhook", "whsec_" + "SyntheticWebhookSecret12345"),
-            ("pem_header", "-----BEGIN RSA PRIVATE KEY-----\nMIIEfakebody==\n-----END RSA PRIVATE KEY-----"),
+            ("webhook_dash", "whsec_" + "Synth_Webhook-Secret_12345"),
+            ("pem_rsa", "-----BEGIN RSA PRIVATE KEY-----\nMIIEfakebody==\n-----END RSA PRIVATE KEY-----"),
+            ("pem_pkcs8", "-----BEGIN PRIVATE KEY-----\nMIIEvDummyPKCS8Body==\n-----END PRIVATE KEY-----"),
+            ("pem_openssh", "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END OPENSSH PRIVATE KEY-----"),
+            ("pem_encrypted", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIFDjBABgkqhkiG9w0=\n-----END ENCRYPTED PRIVATE KEY-----"),
+            ("pem_truncated_body", "-----BEGIN RSA PRIVATE KEY-----\nMIIEvTruncatedBodyLine1==\nMIIEvTruncatedBodyLine2=="),
+            ("pem_pkcs8_truncated", "-----BEGIN PRIVATE KEY-----\nMIIEvTruncatedPKCS8=="),
             ("pem_truncated", "-----BEGIN EC PRIVATE KEY-----"),
             ("url_creds", "https://deployuser:supersecret99@git.example.com/org/repo.git"),
         ]
@@ -629,8 +642,13 @@ class AgentProofTests(unittest.TestCase):
                 if label == "url_creds":
                     self.assertNotIn("supersecret99", redacted)
                     self.assertNotIn("deployuser", redacted)
-                if label == "pem_header":
-                    self.assertNotIn("MIIEfakebody==", redacted)
+                if label.startswith("pem_"):
+                    self.assertNotIn("MIIE", redacted)
+                    self.assertNotIn("b3BlbnNza", redacted)
+                    self.assertNotIn("MIIFDj", redacted)
+        # Complete PEM block preserves text after END marker
+        pem_with_tail = "before\n-----BEGIN PRIVATE KEY-----\nMIIEvDummy==\n-----END PRIVATE KEY-----\nafter-ok"
+        self.assertEqual(agentproof.redact(pem_with_tail), "before\n[REDACTED]\nafter-ok")
         clean_url = "https://example.com:8443/docs?contact=tony@zturnsgo.com"
         self.assertEqual(agentproof.redact(clean_url), clean_url)
 
@@ -879,6 +897,41 @@ class AgentProofTests(unittest.TestCase):
             self.assertNotIn(str(baseline.resolve()), report_json_raw)
             self.assertNotIn(str(project.resolve()), report_html_raw)
             self.assertNotIn(str(baseline.resolve()), report_html_raw)
+
+    def test_redact_paths_redacts_absolute_artifact_path_and_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "demo-project"
+            project.mkdir()
+            (project / "ok.txt").write_text("ok", encoding="utf-8")
+            baseline = root / "baseline-snap"
+            agentproof.snapshot_project(project, baseline, redact_paths=True)
+
+            home_abs = str(Path.home().resolve() / "private-dir" / "secret-note.txt")
+            outside_abs = str((root / "outside-dir" / "leak.txt").resolve())
+            cfg = root / "checks.json"
+            cfg.write_text(json.dumps({
+                "artifacts": [
+                    {"name": f"home ref {home_abs}", "path": home_abs},
+                    {"path": outside_abs},
+                ],
+            }), encoding="utf-8")
+            report_dir = root / "report"
+            report = agentproof.verify_project(project, baseline, cfg, report_dir, redact_paths=True)
+            self.assertFalse(report["passed"])
+            report_json_raw = (report_dir / "report.json").read_text(encoding="utf-8")
+            report_html_raw = (report_dir / "report.html").read_text(encoding="utf-8")
+            home_str = str(Path.home().resolve())
+            root_str = str(root.resolve())
+            for label, payload in (("report.json", report_json_raw), ("report.html", report_html_raw)):
+                with self.subTest(label=label):
+                    self.assertNotIn(home_str, payload)
+                    self.assertNotIn(root_str, payload)
+                    self.assertNotIn(home_abs, payload)
+                    self.assertNotIn(outside_abs, payload)
+            self.assertEqual(report["artifacts"][0]["path"], "~/private-dir/secret-note.txt")
+            self.assertEqual(report["artifacts"][1]["path"], "<redacted-path>/leak.txt")
+            self.assertEqual(report["artifacts"][1]["name"], "<redacted-path>/leak.txt")
 
     def test_html_report_renders_command_details_sensitive_list_and_a11y_hooks(self):
         with tempfile.TemporaryDirectory() as temp:

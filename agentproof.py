@@ -62,11 +62,11 @@ DEFAULT_SENSITIVE_PATTERNS = [
     ".netrc",
     ".pypirc",
 ]
-NAMED_CREDENTIAL_RE = re.compile(r"(^|[-_./])(credentials|secrets)([-_.]|$)", re.IGNORECASE)
+NAMED_CREDENTIAL_RE = re.compile(r"(^|[-_./])(credentials?|secrets?)([-_.]|$)", re.IGNORECASE)
 DOC_SUFFIXES = (".md", ".mdx", ".rst", ".adoc")
 SECRET_RE = re.compile(
     r"(?:"
-    r"-----BEGIN [A-Z ]+PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----)?|"
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[\s\S]*)|"
     r"(?i:Bearer\s+[A-Za-z0-9._\-+/=]{12,})|"
     r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|"
     r"github_pat_[A-Za-z0-9_]{20,}|"
@@ -74,8 +74,8 @@ SECRET_RE = re.compile(
     r"gh[ousr]_[A-Za-z0-9_]{16,}|"
     r"AIza[0-9A-Za-z\-_]{20,}|"
     r"AKIA[0-9A-Z]{16}|"
-    r"sk_(?:live|test)_[A-Za-z0-9]{16,}|"
-    r"whsec_[A-Za-z0-9]{16,}|"
+    r"sk_(?:live|test)_[A-Za-z0-9_-]{16,}|"
+    r"whsec_[A-Za-z0-9_-]{16,}|"
     r"(?i:sk-[A-Za-z0-9_-]{12,})|"
     r"(?i:https?://[^/\s:@]+:[^/\s@]+@)|"
     r"(?i:(?:access[_ -]?token|api[_ -]?key|app[_ -]?secret)\s*[:=]\s*\S+)"
@@ -157,22 +157,23 @@ def redact_host_paths(text: str, *, project: Path, baseline_dir: Path | None = N
     if not text:
         return text
     result = text
-    replacements: list[tuple[str, str]] = []
-    proj_resolved = str(project.resolve())
-    if proj_resolved and proj_resolved != "/":
-        replacements.append((proj_resolved, "<project>"))
+    replacements: dict[str, str] = {}
+    for candidate in (str(project), str(project.resolve())):
+        if candidate and candidate != "/":
+            replacements[candidate] = "<project>"
     if baseline_dir is not None:
-        base_resolved = str(baseline_dir.resolve())
-        if base_resolved and base_resolved != "/":
-            replacements.append((base_resolved, "<baseline>"))
+        for candidate in (str(baseline_dir), str(baseline_dir.resolve())):
+            if candidate and candidate != "/":
+                replacements[candidate] = "<baseline>"
     try:
-        home_str = str(Path.home().resolve())
+        home_path = Path.home()
+        for candidate in (str(home_path), str(home_path.resolve())):
+            if candidate and candidate != "/":
+                replacements.setdefault(candidate, "~")
     except OSError:
-        home_str = ""
-    if home_str and home_str != "/":
-        replacements.append((home_str, "~"))
+        pass
     # Replace longest prefixes first so nested paths redact cleanly.
-    for prefix, label in sorted(replacements, key=lambda pair: len(pair[0]), reverse=True):
+    for prefix, label in sorted(replacements.items(), key=lambda pair: len(pair[0]), reverse=True):
         result = result.replace(prefix, label)
     return result
 
@@ -899,10 +900,10 @@ p{{margin:0 0 10px}}
 .badge.pass{{background:var(--ok-bg);color:var(--ok);border:1px solid #1f604b}}
 .badge.fail{{background:var(--bad-bg);color:var(--bad);border:1px solid #7f2b40}}
 .table-wrap{{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;background:var(--panel);border:1px solid var(--line);border-radius:12px}}
-table{{width:100%;border-collapse:collapse;min-width:520px}}
-th,td{{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}}
+table{{width:100%;border-collapse:collapse;min-width:680px}}
+th,td{{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}}
 tbody tr:last-child td{{border-bottom:none}}
-th{{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em;background:var(--panel-alt)}}
+th{{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em;background:var(--panel-alt);white-space:nowrap;overflow-wrap:normal}}
 td.num,th.num{{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}}
 code{{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:13px;color:var(--accent);background:var(--code-bg);padding:2px 6px;border-radius:6px;overflow-wrap:anywhere}}
 .cmd-argv{{display:inline-block;max-width:100%}}
@@ -927,7 +928,7 @@ pre{{margin:0;padding:10px 12px;background:var(--code-bg);border:1px solid var(-
   .grid{{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
   .card{{padding:12px}}
   .metric{{font-size:24px}}
-  table{{min-width:460px;font-size:13px}}
+  table{{min-width:680px;font-size:13px}}
   th,td{{padding:10px}}
 }}
 @media (prefers-reduced-motion: reduce){{
@@ -1073,10 +1074,24 @@ def verify_project(
                 if field in cmd and isinstance(cmd[field], str):
                     cmd[field] = redact_host_paths(cmd[field], project=project, baseline_dir=baseline_dir)
         for art in artifact_results:
-            art["problems"] = [
-                redact_host_paths(str(p), project=project, baseline_dir=baseline_dir)
-                for p in art.get("problems", [])
-            ]
+            raw_path = str(art.get("path", ""))
+            redacted_path = redact_host_paths(raw_path, project=project, baseline_dir=baseline_dir)
+            if redacted_path and Path(redacted_path).is_absolute():
+                leaf = Path(redacted_path).name or "path"
+                redacted_path = f"<redacted-path>/{leaf}"
+            art["path"] = redacted_path
+            raw_name = str(art.get("name", ""))
+            redacted_name = redact_host_paths(raw_name, project=project, baseline_dir=baseline_dir)
+            if raw_path and raw_path != redacted_path and Path(raw_path).is_absolute():
+                redacted_name = redacted_name.replace(raw_path, redacted_path)
+            art["name"] = redacted_name
+            redacted_problems: list[str] = []
+            for problem in art.get("problems", []):
+                redacted_prob = redact_host_paths(str(problem), project=project, baseline_dir=baseline_dir)
+                if raw_path and raw_path != redacted_path and Path(raw_path).is_absolute():
+                    redacted_prob = redacted_prob.replace(raw_path, redacted_path)
+                redacted_problems.append(redacted_prob)
+            art["problems"] = redacted_problems
 
     report = {
         "schema_version": 1,

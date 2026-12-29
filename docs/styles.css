@@ -407,6 +407,7 @@ p {
 .section {
   padding: 48px 0;
   border-bottom: 1px solid var(--border);
+  scroll-margin-top: 96px;
 }
 
 .section-head {
@@ -644,7 +645,7 @@ code {
 table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 500px;
+  min-width: 680px;
 }
 
 th,
@@ -653,7 +654,7 @@ td {
   padding: 11px 13px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 tbody tr:last-child td {
@@ -666,6 +667,8 @@ th {
   letter-spacing: 0.05em;
   color: var(--muted);
   background: var(--surface-alt);
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .cmd-diag {
@@ -859,7 +862,7 @@ th {
   }
 
   table {
-    min-width: 440px;
+    min-width: 680px;
     font-size: 13px;
   }
 

@@ -78,7 +78,7 @@
           status: "PASS",
           target: "python3 -B -m unittest discover -s tests -v",
           details: "Exit code 0 · 1.54s",
-          stdout: "Ran 50 tests in 1.54s\n\nOK",
+          stdout: "Ran 53 tests in 1.62s\n\nOK",
         },
         {
           type: "Artifact",
