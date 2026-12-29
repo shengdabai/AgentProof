@@ -1,135 +1,139 @@
 # AgentProof
 
-AI 辅助开发让“写出改动”越来越便宜，但验证、交接和误操作恢复仍然昂贵。AgentProof 是一个本地优先的窄 MVP：在 AI 动手前保存有界快照，完成后运行显式验收命令、检查交付物、标记敏感路径变化，并生成 JSON + HTML 证据包。
+**Local-first delivery verification evidence and bounded rollback guard for AI-assisted coding.**
 
-它不会上传项目内容；`.env`、密钥、凭据等默认只记录文件元数据，不读取、哈希或复制内容。恢复默认只预览，只有显式 `--yes` 才覆盖快照中有备份的文件；新增文件永不自动删除。
+AI coding agents make generating edits cheap, while verifying outcomes, protecting untracked files, and proving what actually ran remains expensive. AgentProof captures a bounded local baseline before an agent edits your project, verifies explicit commands, artifacts, and sensitive-path invariants afterward, renders a self-contained JSON + HTML evidence bundle, and provides preview-first rollback without ever touching newly added files.
 
-## 适合谁
+- **Zero runtime dependencies** — Python `>=3.10` standard library only.
+- **100% local-first** — never uploads source files, manifests, or logs.
+- **Metadata-only secret guard** — `.env*`, `*.env`, private keys, keystores, OAuth credentials, and service-account files are never read, hashed, or copied.
+- **Fail-closed verification** — rejects unknown config keys, empty check suites (unless `--allow-empty-checks`), scrubbed subprocess secrets by default, and any sensitive-path change.
+- **Share-safe evidence** — `--redact-paths` strips host absolute paths from `manifest.json`, `report.json`, and `report.html`.
 
-- 经常让 Codex、Claude Code、Cursor 等 Agent 直接改项目的独立开发者或小团队。
-- 需要在 Agent 交付后拿出“哪些文件变了、哪些检查跑过、交付物是否真的存在”的证据。
-- 项目里有 Git 不覆盖的内容（未跟踪文件、非 Git 目录、生成的图片或报告），希望出错时能按文件恢复。
-
-## 功能
-
-| 子命令 | 作用 |
-|---|---|
-| `snapshot` | 遍历项目，记录每个文件的类型、大小、mtime、权限和 SHA-256；不超过上限的普通文件复制一份备份。敏感文件只记录元数据。 |
-| `verify` | 把当前项目与快照对比（新增 / 修改 / 删除 / 敏感路径变化），运行配置里列出的命令，检查交付物，写出 `report.json` 和 `report.html`。 |
-| `restore` | 按快照列出恢复计划；加 `--yes` 才写入。可用 `--path` 只恢复指定文件。 |
-
-`verify` 的结论为 PASS 需要三项同时通过：命令检查、交付物检查、敏感路径变化检查。
-
-## 快速开始
-
-要求：Python 3（只用标准库，无第三方依赖）。以下命令在仓库根目录执行。
+## Installation
 
 ```bash
+# Install as a CLI command (zero external dependencies)
+pip install .
+agentproof --version
+
+# Or run directly without installation
 python3 agentproof.py --version
-
-# 1. AI 动手前建立基线
-python3 agentproof.py snapshot \
-  --project /path/to/project \
-  --output /path/to/snapshot
-
-# 2. AI 完成后验收
-python3 agentproof.py verify \
-  --project /path/to/project \
-  --baseline /path/to/snapshot \
-  --config /path/to/checks.json \
-  --output-dir /path/to/report
-
-# 3. 默认只显示恢复计划
-python3 agentproof.py restore --project /path/to/project --baseline /path/to/snapshot --path src/app.py
-
-# 明确执行单文件恢复
-python3 agentproof.py restore --project /path/to/project --baseline /path/to/snapshot --path src/app.py --yes
 ```
 
-常用参数：
+## Quick Start (Self-Runnable on This Repo)
 
-- `snapshot --max-hash-mb N`（默认 20）：超过该大小的文件不计算 SHA-256，改用大小和 mtime 判断变化。
-- `snapshot --max-copy-mb N`（默认 5）：超过该大小的文件不复制备份，因此无法恢复。
-- 省略 `--output` 时，快照写到 `<project>/.agentproof/snapshots/<时间戳>/`。快照放在项目内时必须位于排除目录下（如 `.agentproof/`），否则会报错。
-- `--project` 默认是当前目录。
+```bash
+# 1. Capture a portable baseline snapshot before an agent runs
+python3 -B agentproof.py snapshot \
+  --project . \
+  --output /tmp/agentproof-baseline \
+  --redact-paths
 
-退出码：`0` 成功（`verify` 为 PASS）；`1` 参数或输入错误（stderr 输出 JSON 错误）；`2` `verify` 运行完成但结论不是 PASS。
+# 2. Verify explicit checks and generate JSON + HTML evidence
+python3 -B agentproof.py verify \
+  --project . \
+  --baseline /tmp/agentproof-baseline \
+  --config examples/self-check.json \
+  --output-dir /tmp/agentproof-report \
+  --redact-paths
 
-## 验收配置
+# 3. Preview rollback (safe by default; writes nothing without --yes)
+python3 -B agentproof.py restore \
+  --project . \
+  --baseline /tmp/agentproof-baseline \
+  --path agentproof.py \
+  --redact-paths
 
-配置只允许 JSON 中显式列出的命令，不自动猜测并执行项目脚本。示例见 [examples/complaint-radar.json](examples/complaint-radar.json)（它对应另一个项目的目录结构，不能直接在本仓库上运行）。
+# 4. Apply single-file rollback explicitly
+python3 -B agentproof.py restore \
+  --project . \
+  --baseline /tmp/agentproof-baseline \
+  --path agentproof.py \
+  --yes
+```
+
+## Commands & Flags
+
+| Subcommand | Purpose | Key Flags |
+| --- | --- | --- |
+| `snapshot` | Records file metadata, single-pass SHA-256 digests, and bounded backups into an atomically staged directory. Sensitive paths are metadata-only. | `--project`, `--output`, `--max-hash-mb` (default `20`), `--max-copy-mb` (default `5`), `--sensitive-pattern`, `--exclude`, `--redact-paths` |
+| `verify` | Runs explicit commands in a scrubbed environment, validates artifact sizes/hashes/image dimensions, diffs against baseline, and writes `report.json` + `report.html`. | `--project`, `--baseline`, `--config`, `--output-dir`, `--sensitive-pattern`, `--exclude`, `--pass-env VAR`, `--allow-empty-checks`, `--redact-paths` |
+| `restore` | Preflights backup type, size, and SHA-256 across all selected files, prints the restore plan, and atomically replaces targets only when `--yes` is passed. | `--project`, `--baseline`, `--path` (repeatable), `--yes`, `--redact-paths` |
+
+**Exit codes**: `0` = success (`verify` verdict `PASS`), `1` = input/config/runtime error (JSON error on stderr), `2` = `verify` completed with verdict `FAIL`.
+
+## Verification Config Schema
+
+Commands are never inferred or executed through a shell. Every check must be explicitly declared in JSON, and unknown keys fail closed. See [examples/self-check.json](examples/self-check.json).
 
 ```json
 {
   "commands": [
-    {"name": "unit tests", "argv": ["python3", "-m", "unittest"], "cwd": ".", "timeout": 120}
+    {
+      "name": "Python unit test suite",
+      "argv": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests", "-v"],
+      "cwd": ".",
+      "timeout": 120
+    }
   ],
   "artifacts": [
-    {"name": "cover image", "path": "out/cover.png", "min_bytes": 10000,
-     "image": {"min_width": 1200, "min_height": 630}},
-    {"path": "out/report.md"}
+    {
+      "name": "Cover banner",
+      "path": "out/cover.webp",
+      "min_bytes": 10000,
+      "image": { "min_width": 1200, "min_height": 630 }
+    },
+    {
+      "name": "Release checklist",
+      "path": "README.md",
+      "min_bytes": 500
+    }
   ],
   "sensitive_patterns": ["config/private/**"]
 }
 ```
 
-- `commands[].argv`：非空字符串列表，直接执行，不经过 shell。`cwd` 相对项目根目录；`timeout` 秒，范围 1 到 1800，默认 120。
-- 报告记录退出码、耗时和 stdout/stderr 尾部（最多 4000 字符），常见 token 形式会替换为 `[REDACTED]`。
-- `artifacts[]`：检查文件存在、`min_bytes`（默认 1）、可选 `sha256`（64 位小写十六进制），以及 PNG / JPEG / GIF 的最小宽高。
-- `sensitive_patterns`：只增加保护规则，不会关闭内置规则。
+- `commands[]`: `argv` (non-empty string list executed directly without shell), optional `name`, relative `cwd` (default `"."`), `timeout` (`1..1800`s, default `120`).
+- `artifacts[]`: relative `path`, optional `name`, `min_bytes` (default `1`), lowercase 64-hex `sha256`, and `image` (`min_width`, `min_height`) supporting **PNG, JPEG, GIF, and WebP (`VP8`, `VP8L`, `VP8X`)**.
+- `sensitive_patterns[]`: extends built-in sensitive rules without ever disabling them.
 
-## 快照与恢复边界
+## Security & Rollback Guarantees
 
-- 内置敏感规则覆盖 `.env*`、`*.key`、`*.pem`、`id_rsa*`、`auth.json`、`credentials*`、`secrets*`、`.ssh/**`、`.aws/credentials`、`.npmrc`。匹配不区分大小写，嵌套的凭据目录也受保护。
-- 默认跳过 `.git`、`.agentproof`、`.next`、`.pytest_cache`、`.venv`、`__pycache__`、`build`、`dist`、`node_modules`。
-- 敏感文件只记录元数据。交付物检查同样拒绝读取或计算敏感文件的哈希，也拒绝指向敏感文件的符号链接。
-- 命名管道等特殊文件只记录元数据，避免快照被阻塞。文件权限变化会计入变更；敏感文件权限变化会让验收失败。
-- 恢复预览和执行均校验备份路径、文件类型、大小和 SHA-256。所选文件全部校验通过后，执行模式才开始写入。
-- 恢复源和目标路径不允许符号链接。每个文件先写入临时副本并再次校验，再原子替换目标，避免通过硬链接覆盖其他文件。
-- 清单和备份必须来自可信的本地快照。SHA-256 可检测备份与清单不符，不能证明同时被篡改的清单与备份可信。
-- 多文件恢复不是事务。执行期间如果发生磁盘错误，之前已恢复的文件不会自动撤销；恢复期间应停止其他进程修改相关目录。
+- **Expanded sensitive-file guard**: Built-in case-insensitive protection covers `.env*`, `*.env`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `auth.json`, `oauth_creds.json`, `mcp_oauth_tokens.json`, `*service-account*.json`, `.netrc`, `.pypirc`, `.npmrc`, `.ssh/**`, `.aws/credentials`, and credential/secret files such as `gcp-credentials.json` or `app_secrets.json` (while still tracking prose docs like `docs/secrets-guide.md`).
+- **Subprocess env scrubbing**: Strips `*KEY*`, `*SECRET*`, `*TOKEN*`, `*PASS*`, `*AUTH*`, `*CRED*`, `AWS_*`, `ANTHROPIC_*`, `OPENAI_*`, `GEMINI_*`, `GITHUB_*`, `STRIPE_*`, and `WAFFO_*` by default. Use `--pass-env VAR` when a specific variable is required.
+- **Token redaction**: Redacts OpenAI/Stripe/Webhook keys, GitHub `gh*`/`github_pat_*`, Google `AIza*`, AWS `AKIA*`, Bearer tokens, JWTs, PEM private key blocks, and URL-embedded credentials across command arguments, errors, and output tails.
+- **Single-pass TOCTOU-free backups & atomic staging**: Snapshots hash and stream-copy in one pass into a sibling staging directory and commit via `os.replace()`, leaving zero orphan directories on error.
+- **Safe restore boundaries**: Refuses symlinks in backup or target paths, verifies SHA-256 before writing and after copying to a temp file, replaces via `os.replace()` to avoid hardlink clobbering, and never deletes files created after a snapshot.
 
-## 验证
+Read the full threat model in [SECURITY.md](SECURITY.md).
+
+## Editions: MIT Core CLI vs. Pro Kit
+
+| Capability | MIT Core CLI (`$0`) | AgentProof Pro Kit (`$29` one-time) |
+| --- | --- | --- |
+| Full local CLI (`snapshot`, `verify`, `restore`) | Included (MIT License) | Included (MIT License) |
+| Sensitive-path guard, env scrubbing & redaction | Included | Included |
+| Responsive JSON + HTML verification reports | Included | Included |
+| Ready-to-drop verification configs (Python, Node, Docker, Release) | Build your own | Pre-built templates |
+| GitHub Actions PR-evidence & artifact upload workflows | Basic CI included | Drop-in workflow packs |
+| Team handoff checklists & incident rollback playbooks | — | Pure-digital kit |
+
+- **Core CLI**: Free and open source forever under the [MIT License](LICENSE).
+- **Pure-Digital Pro Kit (`$29`)**: One-time digital download via Waffo at [zturnsgo.com/pricing?pack=agentproof-pro](https://zturnsgo.com/pricing?pack=agentproof-pro&utm_source=agentproof).
+
+## Interactive Docs & Verification
+
+- Open [`docs/index.html`](docs/index.html) locally for the interactive documentation and live verification-report inspector (zero external CDNs, works offline).
+- Run the automated test suite:
 
 ```bash
-python3 -m unittest discover -s tests -v
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests -v
 ```
 
-测试只用标准库和临时目录，不需要网络。仓库目前没有 CI 工作流，测试需要在本地运行。
+## Contact & License
 
-## 目录结构
-
-```text
-.
-├── agentproof.py                     # 全部实现：快照、对比、验收、HTML 报告、恢复、CLI
-├── tests/test_agentproof.py          # unittest 测试
-├── examples/complaint-radar.json     # 验收配置示例
-├── research/complaint-radar-top10.md # 立项时的需求调研与验证实验设计
-├── AGENTS.md                         # 给 AI 协作者的项目规则
-├── LICENSE                           # MIT 开源许可证
-└── .github/FUNDING.yml
-```
-
-## MVP 验收口径
-
-- Git 与非 Git 目录都能建立基线。
-- 能发现新增、修改、删除和敏感路径变化。
-- 能运行显式命令并记录退出码、耗时与脱敏输出尾部。
-- 能验证文件存在、大小、SHA-256 以及 PNG/JPEG/GIF 尺寸。
-- 能生成可读 HTML 与机器可读 JSON。
-- 能预览或显式恢复有备份的基线文件，且不自动删除新增文件。
-
-## 限制
-
-- 只能恢复快照时已复制备份的普通文件；超过 `--max-copy-mb` 的文件、敏感文件、符号链接不会被恢复。
-- 输出脱敏是基于正则的尽力而为，不能保证覆盖所有密钥格式。验收命令本身不要打印机密。
-- 报告和快照清单包含项目的绝对路径，对外分享前需要自行处理。
-- 版本 0.1.0，单文件实现，没有打包发布到 PyPI。
-
-## 仍未证明
-
-技术验收通过只证明 MVP 能覆盖指定工作流，不等于市场付费需求已经成立。商业门槛是：20 位目标用户触达、5 份真实仓库或失败 diff、3 次发现真实遗漏、1 次付费试跑。调研和实验设计见 [research/complaint-radar-top10.md](research/complaint-radar-top10.md)。
-
-## 许可证
-
-本项目采用 [MIT License](LICENSE) 开源。
+- Website: [https://zturnsgo.com](https://zturnsgo.com)
+- Security & Support: `tony@zturnsgo.com`
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+- License: [MIT License](LICENSE)
