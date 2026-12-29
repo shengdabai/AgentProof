@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import struct
@@ -98,7 +100,7 @@ class AgentProofTests(unittest.TestCase):
                         (report_dir / name).symlink_to(victim)
                     else:
                         os.link(victim, report_dir / name)
-                report = agentproof.verify_project(project, baseline, config, report_dir)
+                report = agentproof.verify_project(project, baseline, config, report_dir, allow_empty_checks=True)
                 self.assertTrue(report["passed"])
                 self.assertEqual(victim.read_text(), "must survive")
                 self.assertFalse((report_dir / "report.json").is_symlink())
@@ -405,7 +407,7 @@ class AgentProofTests(unittest.TestCase):
             config = root / "config.json"
             config.write_text("{}")
             with patch.object(agentproof, "sha256_file", side_effect=AssertionError("must not hash")):
-                report = agentproof.verify_project(project, baseline, config, root / "report")
+                report = agentproof.verify_project(project, baseline, config, root / "report", allow_empty_checks=True)
             self.assertFalse(report["passed"])
             self.assertEqual(report["sensitive_changes"], [".env"])
 
@@ -420,7 +422,7 @@ class AgentProofTests(unittest.TestCase):
             config = root / "config.json"
             config.write_text(json.dumps({"artifacts": [{"path": "private.txt", "sha256": "0" * 64}]}))
             with patch.object(agentproof, "sha256_file", side_effect=AssertionError("must not hash")):
-                report = agentproof.verify_project(project, baseline, config, root / "report")
+                report = agentproof.verify_project(project, baseline, config, root / "report", allow_empty_checks=True)
             self.assertFalse(report["passed"])
             self.assertIn("sensitive", report["artifacts"][0]["problems"][0])
 
@@ -537,7 +539,7 @@ class AgentProofTests(unittest.TestCase):
             secret.write_text("A=two", encoding="utf-8")
             config = root / "config.json"
             config.write_text('{"commands": [], "artifacts": []}', encoding="utf-8")
-            report = agentproof.verify_project(project, baseline, config, root / "report")
+            report = agentproof.verify_project(project, baseline, config, root / "report", allow_empty_checks=True)
             self.assertFalse(report["passed"])
             self.assertEqual(report["sensitive_changes"], [".env"])
 
@@ -574,6 +576,481 @@ class AgentProofTests(unittest.TestCase):
             result = agentproof.check_artifact(project, {"name": "escape", "path": "../outside.txt"})
             self.assertFalse(result["passed"])
             self.assertIn("escapes project", result["problems"][0])
+
+    def test_expanded_sensitive_paths_all_return_true(self):
+        sensitive_paths = (
+            "prod.env",
+            "app.env",
+            "gcp-credentials.json",
+            "app_secrets.json",
+            "id_ed25519",
+            "id_ecdsa",
+            "cert.p12",
+            "oauth_creds.json",
+            ".netrc",
+            ".pypirc",
+            "service-account.json",
+            "secret.json",
+            "app_secret.json",
+            "my-secret.json",
+            "credential.yaml",
+            "gcp-credential.json",
+            "nested/cert.pfx",
+            "keys/store.jks",
+            "keys/app.keystore",
+            "config/mcp_oauth_tokens.json",
+            "deploy/my-service-account-prod.json",
+        )
+        for rel in sensitive_paths:
+            with self.subTest(path=rel):
+                self.assertTrue(agentproof.path_is_sensitive(rel, agentproof.DEFAULT_SENSITIVE_PATTERNS))
+        for safe in ("docs/secrets-guide.md", "docs/credentials-guide.md", "src/env_loader.py", "README.md"):
+            with self.subTest(safe=safe):
+                self.assertFalse(agentproof.path_is_sensitive(safe, agentproof.DEFAULT_SENSITIVE_PATTERNS))
+
+    def test_expanded_secret_redactor_covers_all_token_classes(self):
+        samples = [
+            ("gho", "gho_" + "A1b2C3d4E5f6G7h8I9j0"),
+            ("ghu", "ghu_" + "Z9y8X7w6V5u4T3s2R1q0"),
+            ("ghs", "ghs_" + "M1n2O3p4Q5r6S7t8U9v0"),
+            ("ghr", "ghr_" + "K1l2M3n4O5p6Q7r8S9t0"),
+            ("github_pat", "github_pat_" + "11AABBCCDD0123456789abcdef"),
+            ("google_api", "AIzaSy" + "DummyKeyValue0123456789xyz"),
+            ("aws_akia", "AKIA" + "IOSFODNN7EXAMPLE"),
+            ("bearer", "Bearer " + "eySampleTokenValue123456"),
+            ("jwt", ".".join(["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"])),
+            ("stripe_live", "sk_live_" + "51SyntheticTestToken123456"),
+            ("stripe_live_dash", "sk_live_" + "51Synth_Test-Token_123456"),
+            ("stripe_test", "sk_test_" + "51SyntheticTestToken654321"),
+            ("stripe_test_dash", "sk_test_" + "51Synth-Test_Token-654321"),
+            ("webhook", "whsec_" + "SyntheticWebhookSecret12345"),
+            ("webhook_dash", "whsec_" + "Synth_Webhook-Secret_12345"),
+            ("pem_rsa", "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEfakebody==\n-----END " + "RSA PRIVATE KEY-----"),
+            ("pem_pkcs8", "-----BEGIN " + "PRIVATE KEY-----\nMIIEvDummyPKCS8Body==\n-----END " + "PRIVATE KEY-----"),
+            ("pem_openssh", "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END " + "OPENSSH PRIVATE KEY-----"),
+            ("pem_encrypted", "-----BEGIN " + "ENCRYPTED PRIVATE KEY-----\nMIIFDjBABgkqhkiG9w0=\n-----END " + "ENCRYPTED PRIVATE KEY-----"),
+            ("pem_truncated_body", "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEvTruncatedBodyLine1==\nMIIEvTruncatedBodyLine2=="),
+            ("pem_pkcs8_truncated", "-----BEGIN " + "PRIVATE KEY-----\nMIIEvTruncatedPKCS8=="),
+            ("pem_truncated", "-----BEGIN " + "EC PRIVATE KEY-----"),
+            ("url_creds", "https://" + "deployuser" + ":" + "supersecret99" + "@git.example.com/org/repo.git"),
+        ]
+        for label, secret in samples:
+            with self.subTest(label=label):
+                redacted = agentproof.redact(f"prefix {secret} suffix")
+                self.assertIn("[REDACTED]", redacted)
+                self.assertNotIn(secret, redacted)
+                if label == "url_creds":
+                    self.assertNotIn("supersecret99", redacted)
+                    self.assertNotIn("deployuser", redacted)
+                if label.startswith("pem_"):
+                    self.assertNotIn("MIIE", redacted)
+                    self.assertNotIn("b3BlbnNza", redacted)
+                    self.assertNotIn("MIIFDj", redacted)
+        # Complete PEM block preserves text after END marker
+        pem_with_tail = "before\n-----BEGIN " + "PRIVATE KEY-----\nMIIEvDummy==\n-----END " + "PRIVATE KEY-----\nafter-ok"
+        self.assertEqual(agentproof.redact(pem_with_tail), "before\n[REDACTED]\nafter-ok")
+        clean_url = "https://example.com:8443/docs?contact=tony@zturnsgo.com"
+        self.assertEqual(agentproof.redact(clean_url), clean_url)
+
+    def test_subprocess_env_scrubs_secrets_and_supports_pass_env(self):
+        fake_env = {
+            "OPENAI_API_KEY": "sk-synthetic-openai-123456",
+            "ANTHROPIC_API_KEY": "sk-ant-synthetic-123456",
+            "GEMINI_API_KEY": "AIzaSySyntheticGeminiKey123456",
+            "AWS_SECRET_ACCESS_KEY": "aws-secret-value",
+            "GITHUB_TOKEN": "ghp_synthetic1234567890",
+            "STRIPE_SECRET_KEY": "sk_test_synthetic1234567890",
+            "WAFFO_SECRET": "waffo-secret-value",
+            "DB_PASSWORD": "db-pass-value",
+            "CUSTOM_AUTH_HEADER": "auth-value",
+            "SERVICE_CREDENTIAL": "cred-value",
+            "AGENTPROOF_SAFE_MARKER": "keep-this-value",
+        }
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, fake_env, clear=False):
+            script = "import json, os; print(json.dumps({k: os.environ.get(k) for k in " + repr(list(fake_env)) + "}))"
+            res_default = agentproof.run_command_check(Path(temp), {"name": "env check", "argv": [sys.executable, "-c", script]})
+            self.assertTrue(res_default["passed"])
+            observed = json.loads(res_default["stdout_tail"])
+            for k in fake_env:
+                if k == "AGENTPROOF_SAFE_MARKER":
+                    self.assertEqual(observed[k], "keep-this-value")
+                else:
+                    self.assertIsNone(observed[k], f"{k} must be scrubbed by default")
+
+            res_optin = agentproof.run_command_check(
+                Path(temp),
+                {"name": "env optin", "argv": [sys.executable, "-c", script]},
+                pass_env=["AGENTPROOF_SAFE_MARKER", "WAFFO_SECRET"],
+            )
+            self.assertTrue(res_optin["passed"])
+            observed_optin = json.loads(res_optin["stdout_tail"])
+            self.assertEqual(observed_optin["WAFFO_SECRET"], "waffo-secret-value")
+            self.assertIsNone(observed_optin["OPENAI_API_KEY"])
+
+    def test_config_fails_closed_on_unknown_keys_and_empty_checks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = Path(temp) / "checks.json"
+            for bad in (
+                {"command": [{"argv": ["echo", "hi"]}]},
+                {"commands": [{"argv": ["echo", "hi"]}], "extra_key": True},
+                {"commands": [{"argv": ["echo", "hi"], "timout": 10}]},
+                {"artifacts": [{"path": "a.txt", "min_size": 10}]},
+                {},
+                {"commands": [], "artifacts": []},
+            ):
+                with self.subTest(bad=bad):
+                    cfg.write_text(json.dumps(bad), encoding="utf-8")
+                    with self.assertRaises(agentproof.AgentProofError):
+                        agentproof.load_config(cfg)
+
+            cfg.write_text("{}", encoding="utf-8")
+            loaded = agentproof.load_config(cfg, allow_empty_checks=True)
+            self.assertEqual(loaded, {})
+
+            cfg.write_text(json.dumps({"command": []}), encoding="utf-8")
+            with self.assertRaises(agentproof.AgentProofError):
+                agentproof.load_config(cfg, allow_empty_checks=True)
+
+    def test_git_context_degrades_gracefully_when_git_missing_or_times_out(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            with patch.object(agentproof.subprocess, "run", side_effect=FileNotFoundError("git not found")):
+                ctx = agentproof.git_context(project)
+            self.assertEqual(ctx["is_git"], False)
+            self.assertEqual(ctx["error"], "FileNotFoundError")
+
+            with patch.object(agentproof.subprocess, "run", side_effect=agentproof.subprocess.TimeoutExpired(["git"], 10)):
+                ctx = agentproof.git_context(project)
+            self.assertEqual(ctx["is_git"], False)
+            self.assertEqual(ctx["error"], "TimeoutExpired")
+
+    def test_atomic_snapshot_staging_leaves_zero_orphan_dirs_on_error(self):
+        for failure in ("walk", "stat", "hash"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                project = root / "project"
+                project.mkdir()
+                (project / "data.txt").write_text("data", encoding="utf-8")
+                def failed_walk(*args, **kwargs):
+                    kwargs["onerror"](PermissionError("walk denied"))
+                    return iter(())
+                if failure == "walk":
+                    mocked = patch.object(agentproof.os, "walk", side_effect=failed_walk)
+                elif failure == "stat":
+                    mocked = patch.object(agentproof.Path, "lstat", side_effect=PermissionError("stat denied"))
+                else:
+                    mocked = patch.object(agentproof, "sha256_file", side_effect=PermissionError("hash denied"))
+                with mocked, self.assertRaises(agentproof.AgentProofError):
+                    agentproof.snapshot_project(project, root / "snapshot")
+                self.assertFalse((root / "snapshot").exists())
+                self.assertEqual([p.name for p in root.iterdir()], ["project"])
+
+    def test_single_pass_stream_copy_and_hash_eliminates_toctou(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "sample.bin"
+            payload = b"streamed-payload-data-" * 1024
+            src.write_bytes(payload)
+            dst = root / "backup" / "sample.bin"
+            digest = agentproof.sha256_file(src, copy_to=dst)
+            self.assertEqual(dst.read_bytes(), payload)
+            self.assertEqual(digest, agentproof.sha256_file(dst))
+
+    def test_negative_limit_flags_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "project"
+            project.mkdir()
+            with self.assertRaises(agentproof.AgentProofError):
+                agentproof.snapshot_project(project, root / "s1", max_hash_bytes=-1)
+            with self.assertRaises(agentproof.AgentProofError):
+                agentproof.snapshot_project(project, root / "s2", max_copy_bytes=-1)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(agentproof.main(["snapshot", "--project", str(project), "--output", str(root / "s3"), "--max-hash-mb", "-1"]), 1)
+                self.assertEqual(agentproof.main(["snapshot", "--project", str(project), "--output", str(root / "s4"), "--max-copy-mb", "-2"]), 1)
+
+    def test_default_snapshot_dir_is_unique_across_rapid_calls(self):
+        project = Path("/tmp/example-project")
+        paths = [agentproof.default_snapshot_dir(project) for _ in range(50)]
+        self.assertEqual(len(set(paths)), 50)
+
+    def test_cli_sensitive_pattern_and_exclude_flags(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "project"
+            (project / "vault").mkdir(parents=True)
+            (project / "scratch_cache").mkdir(parents=True)
+            (project / "vault/token.txt").write_text("top-secret", encoding="utf-8")
+            (project / "scratch_cache/temp.bin").write_bytes(b"ignore me")
+            (project / "app.py").write_text("print('ok')\n", encoding="utf-8")
+            baseline = root / "snapshot"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = agentproof.main([
+                    "snapshot",
+                    "--project", str(project),
+                    "--output", str(baseline),
+                    "--sensitive-pattern", "vault/**",
+                    "--exclude", "scratch_cache",
+                ])
+            self.assertEqual(rc, 0)
+            manifest = json.loads((baseline / "manifest.json").read_text(encoding="utf-8"))
+            self.assertNotIn("scratch_cache/temp.bin", manifest["entries"])
+            self.assertTrue(manifest["entries"]["vault/token.txt"]["sensitive"])
+            self.assertIsNone(manifest["entries"]["vault/token.txt"]["backup"])
+
+            # Mutating excluded directory must not show up in verify
+            (project / "scratch_cache/new.bin").write_bytes(b"still ignored")
+            cfg = root / "checks.json"
+            cfg.write_text(json.dumps({"artifacts": [{"path": "app.py"}]}), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_verify = agentproof.main([
+                    "verify",
+                    "--project", str(project),
+                    "--baseline", str(baseline),
+                    "--config", str(cfg),
+                    "--output-dir", str(root / "report"),
+                ])
+            self.assertEqual(rc_verify, 0)
+            report = json.loads((root / "report/report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["changes"]["added"], [])
+
+    def test_webp_and_hardened_jpeg_image_dimensions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            # VP8 lossy WebP: 640x480
+            vp8 = b"RIFF\x20\x00\x00\x00WEBPVP8 \x14\x00\x00\x00\x00\x00\x00\x9d\x01\x2a" + struct.pack("<HH", 640, 480)
+            p_vp8 = root / "lossy.webp"
+            p_vp8.write_bytes(vp8)
+            self.assertEqual(agentproof.image_dimensions(p_vp8), (640, 480))
+
+            # VP8L lossless WebP: 800x600
+            bits = ((800 - 1) & 0x3FFF) | (((600 - 1) & 0x3FFF) << 14)
+            vp8l = b"RIFF\x18\x00\x00\x00WEBPVP8L\x0c\x00\x00\x00\x2f" + struct.pack("<I", bits) + b"\x00\x00\x00"
+            p_vp8l = root / "lossless.webp"
+            p_vp8l.write_bytes(vp8l)
+            self.assertEqual(agentproof.image_dimensions(p_vp8l), (800, 600))
+
+            # VP8X extended WebP: 1920x1080
+            vp8x = (
+                b"RIFF\x1e\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00"
+                + (1920 - 1).to_bytes(3, "little")
+                + (1080 - 1).to_bytes(3, "little")
+            )
+            p_vp8x = root / "extended.webp"
+            p_vp8x.write_bytes(vp8x)
+            self.assertEqual(agentproof.image_dimensions(p_vp8x), (1920, 1080))
+
+            # JPEG with standalone markers (0x00, 0xD0, 0xD8) before SOF0 (320x240)
+            valid_jpeg = (
+                b"\xff\xd8"
+                b"\xff\x00\xff\xd0\xff\xd8"
+                b"\xff\xe0\x00\x04\x00\x00"
+                b"\xff\xc0\x00\x0b\x08" + struct.pack(">HH", 240, 320) + b"\x01\x01\x11\x00"
+                b"\xff\xd9"
+            )
+            p_jpg = root / "valid.jpg"
+            p_jpg.write_bytes(valid_jpeg)
+            self.assertEqual(agentproof.image_dimensions(p_jpg), (320, 240))
+
+            # Malformed JPEGs: length < 2, EOI before SOF, truncated
+            for name, raw in (
+                ("len_zero.jpg", b"\xff\xd8\xff\xe0\x00\x00\xff\xc0\x00\x0b\x08\x00\x10\x00\x10"),
+                ("len_one.jpg", b"\xff\xd8\xff\xe0\x00\x01\xff\xc0\x00\x0b\x08\x00\x10\x00\x10"),
+                ("eoi_only.jpg", b"\xff\xd8\xff\xd9"),
+                ("truncated_webp.webp", b"RIFF\x04\x00\x00\x00WEBP"),
+            ):
+                with self.subTest(name=name):
+                    bad_file = root / name
+                    bad_file.write_bytes(raw)
+                    self.assertIsNone(agentproof.image_dimensions(bad_file))
+
+    def test_redact_paths_prevents_host_path_leaks_in_manifest_and_reports(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "demo-project"
+            project.mkdir()
+            (project / "hello.txt").write_text("hi", encoding="utf-8")
+            (project / "link.txt").symlink_to(project / "hello.txt")
+            baseline = root / "baseline-snap"
+            manifest_path = agentproof.snapshot_project(project, baseline, redact_paths=True)
+            manifest_raw = manifest_path.read_text(encoding="utf-8")
+            manifest = json.loads(manifest_raw)
+            self.assertTrue(manifest["paths_redacted"])
+            self.assertEqual(manifest["project"], "demo-project")
+            self.assertNotIn(str(project.resolve()), manifest_raw)
+
+            cfg = root / "checks.json"
+            cfg.write_text(json.dumps({
+                "commands": [{
+                    "name": "echo path",
+                    "argv": [sys.executable, "-c", f"print({str(project.resolve())!r})"],
+                }],
+                "artifacts": [{"path": "hello.txt"}],
+            }), encoding="utf-8")
+            report_dir = root / "report"
+            report = agentproof.verify_project(project, baseline, cfg, report_dir, redact_paths=True)
+            self.assertTrue(report["passed"])
+            self.assertEqual(report["changes"]["modified"], [])
+            report_json_raw = (report_dir / "report.json").read_text(encoding="utf-8")
+            report_html_raw = (report_dir / "report.html").read_text(encoding="utf-8")
+            self.assertNotIn(str(project.resolve()), report_json_raw)
+            self.assertNotIn(str(baseline.resolve()), report_json_raw)
+            self.assertNotIn(str(project.resolve()), report_html_raw)
+            self.assertNotIn(str(baseline.resolve()), report_html_raw)
+
+    def test_redact_paths_redacts_absolute_artifact_path_and_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "demo-project"
+            project.mkdir()
+            (project / "ok.txt").write_text("ok", encoding="utf-8")
+            baseline = root / "baseline-snap"
+            agentproof.snapshot_project(project, baseline, redact_paths=True)
+
+            home_abs = str(Path.home().resolve() / "private-dir" / "secret-note.txt")
+            outside_abs = str((root / "outside-dir" / "leak.txt").resolve())
+            cfg = root / "checks.json"
+            cfg.write_text(json.dumps({
+                "artifacts": [
+                    {"name": f"home ref {home_abs}", "path": home_abs},
+                    {"path": outside_abs},
+                ],
+            }), encoding="utf-8")
+            report_dir = root / "report"
+            report = agentproof.verify_project(project, baseline, cfg, report_dir, redact_paths=True)
+            self.assertFalse(report["passed"])
+            report_json_raw = (report_dir / "report.json").read_text(encoding="utf-8")
+            report_html_raw = (report_dir / "report.html").read_text(encoding="utf-8")
+            home_str = str(Path.home().resolve())
+            root_str = str(root.resolve())
+            for label, payload in (("report.json", report_json_raw), ("report.html", report_html_raw)):
+                with self.subTest(label=label):
+                    self.assertNotIn(home_str, payload)
+                    self.assertNotIn(root_str, payload)
+                    self.assertNotIn(home_abs, payload)
+                    self.assertNotIn(outside_abs, payload)
+            self.assertEqual(report["artifacts"][0]["path"], "~/private-dir/secret-note.txt")
+            self.assertEqual(report["artifacts"][1]["path"], "<redacted-path>/leak.txt")
+            self.assertEqual(report["artifacts"][1]["name"], "<redacted-path>/leak.txt")
+
+    def test_html_report_renders_command_details_sensitive_list_and_a11y_hooks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "project"
+            project.mkdir()
+            (project / "ok.txt").write_text("ok", encoding="utf-8")
+            (project / ".env").write_text("KEY=1", encoding="utf-8")
+            baseline = root / "snapshot"
+            agentproof.snapshot_project(project, baseline)
+            (project / ".env").write_text("KEY=2", encoding="utf-8")
+            (project / "prod.env").write_text("KEY=3", encoding="utf-8")
+
+            secret = "ghp_" + "SyntheticSecretToken987654321"
+            cfg = root / "checks.json"
+            cfg.write_text(json.dumps({
+                "commands": [
+                    {
+                        "name": "failing check",
+                        "argv": [sys.executable, "-c", f"import sys; print('out {secret}'); print('err detail', file=sys.stderr); raise SystemExit(5)"],
+                    },
+                    {
+                        "name": "passing check",
+                        "argv": [sys.executable, "-c", "print('all green')"],
+                    },
+                ],
+                "artifacts": [{"path": "ok.txt"}],
+            }), encoding="utf-8")
+            report_dir = root / "report"
+            report = agentproof.verify_project(project, baseline, cfg, report_dir)
+            self.assertFalse(report["passed"])
+            html_doc = (report_dir / "report.html").read_text(encoding="utf-8")
+            self.assertIn('<html lang="en">', html_doc)
+            self.assertIn("<details", html_doc)
+            self.assertIn("Exit code", html_doc)
+            self.assertIn("err detail", html_doc)
+            self.assertIn("all green", html_doc)
+            self.assertIn("[REDACTED]", html_doc)
+            self.assertNotIn(secret, html_doc)
+            self.assertIn(".env", html_doc)
+            self.assertIn("prod.env", html_doc)
+            self.assertIn('class="table-wrap" role="region"', html_doc)
+            self.assertIn('tabindex="0"', html_doc)
+            self.assertIn("overflow-wrap:anywhere", html_doc.replace(" ", ""))
+            self.assertIn("@media print", html_doc)
+            self.assertIn("prefers-reduced-motion: reduce", html_doc)
+            self.assertIn(":focus-visible", html_doc)
+            self.assertNotIn("table{font-size:12px;display:block", html_doc)
+
+    def test_html_report_caps_and_expands_many_sensitive_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            project = root / "project"
+            project.mkdir()
+            (project / "keep.txt").write_text("ok", encoding="utf-8")
+            baseline = root / "snapshot"
+            agentproof.snapshot_project(project, baseline)
+            for idx in range(25):
+                (project / f"s{idx:02d}.env").write_text("X=1", encoding="utf-8")
+            cfg = root / "checks.json"
+            cfg.write_text(json.dumps({"artifacts": [{"path": "keep.txt"}]}), encoding="utf-8")
+            report_dir = root / "report"
+            report = agentproof.verify_project(project, baseline, cfg, report_dir)
+            self.assertFalse(report["passed"])
+            self.assertEqual(len(report["sensitive_changes"]), 25)
+            html_doc = (report_dir / "report.html").read_text(encoding="utf-8")
+            self.assertIn("Show 5 more sensitive paths (25 total)", html_doc)
+            self.assertIn("s24.env", html_doc)
+
+    def test_cli_pass_env_allow_empty_checks_and_redact_paths_flags(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            os.environ, {"WAFFO_CUSTOM_TOKEN": "allow-value", "OPENAI_API_KEY": "sk-scrub-me-123456"}, clear=False
+        ):
+            root = Path(temp)
+            project = root / "proj"
+            project.mkdir()
+            (project / "ok.txt").write_text("ok", encoding="utf-8")
+            baseline = root / "base"
+            out_snap = io.StringIO()
+            with contextlib.redirect_stdout(out_snap):
+                self.assertEqual(agentproof.main(["snapshot", "--project", str(project), "--output", str(baseline), "--redact-paths"]), 0)
+            self.assertNotIn(str(root.resolve()), out_snap.getvalue())
+
+            empty_cfg = root / "empty.json"
+            empty_cfg.write_text("{}", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(agentproof.main([
+                    "verify", "--project", str(project), "--baseline", str(baseline),
+                    "--config", str(empty_cfg), "--output-dir", str(root / "r1"),
+                ]), 1)
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(agentproof.main([
+                    "verify", "--project", str(project), "--baseline", str(baseline),
+                    "--config", str(empty_cfg), "--output-dir", str(root / "r2"),
+                    "--allow-empty-checks", "--redact-paths",
+                ]), 0)
+
+            env_cfg = root / "env.json"
+            env_cfg.write_text(json.dumps({
+                "commands": [{
+                    "name": "verify pass-env",
+                    "argv": [sys.executable, "-c", "import os; assert os.environ.get('WAFFO_CUSTOM_TOKEN') == 'allow-value'; assert 'OPENAI_API_KEY' not in os.environ"],
+                }],
+            }), encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(agentproof.main([
+                    "verify", "--project", str(project), "--baseline", str(baseline),
+                    "--config", str(env_cfg), "--output-dir", str(root / "r3"),
+                    "--pass-env", "WAFFO_CUSTOM_TOKEN", "--redact-paths",
+                ]), 0)
+
+            out_restore = io.StringIO()
+            with contextlib.redirect_stdout(out_restore):
+                self.assertEqual(agentproof.main([
+                    "restore", "--project", str(project), "--baseline", str(baseline),
+                    "--path", "ok.txt", "--redact-paths",
+                ]), 0)
+            self.assertNotIn(str(root.resolve()), out_restore.getvalue())
 
 
 if __name__ == "__main__":

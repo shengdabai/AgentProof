@@ -1,0 +1,32 @@
+# AgentProof
+
+> Local-first delivery verification evidence and bounded rollback guard for AI-assisted coding. Python >=3.10 standard library only, zero runtime dependencies, MIT License.
+
+## Overview
+
+AgentProof solves the verification and rollback gap when autonomous coding agents (Codex, Claude Code, Cursor, etc.) modify local repositories:
+
+1. `snapshot`: Captures file metadata, single-pass stream SHA-256 digests, and bounded file backups into an atomically staged directory (`os.replace()`). Sensitive paths remain metadata-only.
+2. `verify`: Runs explicit JSON-configured commands in a scrubbed environment, verifies artifacts (size, SHA-256, PNG/JPEG/GIF/WebP dimensions), diffs post-command state against baseline, fails closed on any sensitive-path change, and renders self-contained `report.json` + `report.html`.
+3. `restore`: Preview-only by default. Preflights backup path, type, size, and SHA-256 across all selected entries, refuses symlinks, atomically replaces targets only when `--yes` is passed, and never auto-deletes files added after the snapshot.
+
+## Security Guarantees
+
+- Zero network uploads or external CDNs.
+- Metadata-only built-in sensitive rules: `*.env`, `.env*`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `auth.json`, `oauth_creds.json`, `mcp_oauth_tokens.json`, `.netrc`, `.pypirc`, `.npmrc`, `*service-account*.json`, `.ssh/**`, `.aws/credentials`, plus credential/secret file names (e.g. `gcp-credentials.json`, `app_secrets.json`).
+- Subprocess environment scrubbing strips `*KEY*`, `*SECRET*`, `*TOKEN*`, `*PASS*`, `*AUTH*`, `*CRED*`, `AWS_*`, `ANTHROPIC_*`, `OPENAI_*`, `GEMINI_*`, `GITHUB_*`, `STRIPE_*`, `WAFFO_*` by default; explicit opt-in via `--pass-env VAR`.
+- Output and argument redaction covers GitHub (`ghp_`/`gh[ousr]_`/`github_pat_`), Google (`AIza*`), AWS (`AKIA*`), Bearer tokens, JWTs (`eyJ*`), Stripe (`sk_live_`/`sk_test_`/`whsec_`), PEM private keys, and URL-embedded credentials.
+- Portable sharing via `--redact-paths` strips host absolute paths from `manifest.json`, `report.json`, and `report.html`.
+- Fail-closed config validation rejects unknown keys and empty check suites unless `--allow-empty-checks` is passed.
+
+## Editions & Pricing
+
+- **MIT Core CLI ($0, MIT License)**: Complete local CLI (`snapshot`, `verify`, `restore`), sensitive-path guard, redaction, and HTML/JSON reports.
+- **AgentProof Pro Kit ($29 one-time pure-digital pack via Waffo)**: Ready-to-drop verification configs (Python, Node, Docker, Release gates), GitHub Actions PR evidence workflows, and team rollback playbooks. Link: https://zturnsgo.com/pricing?pack=agentproof-pro&utm_source=agentproof
+
+## Links
+
+- Documentation: https://shengdabai.github.io/AgentProof/
+- Repository: https://github.com/shengdabai/AgentProof
+- Homepage: https://zturnsgo.com
+- Security & Contact: tony@zturnsgo.com

@@ -32,5 +32,12 @@ Thumbs.db
 *.db
 *.sqlite
 *.rvf
-validation/complaint-radar-baseline/
-validation/complaint-radar-report/
+.agentproof/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+coverage/
+test-results/
+playwright-report/

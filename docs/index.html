@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentProof — Local Verification Evidence &amp; Bounded Rollback CLI for AI Coding</title>
+  <meta name="description" content="Local-first Python CLI that captures bounded snapshots before AI coding edits, verifies explicit checks and artifacts in a scrubbed environment, guards sensitive paths, and renders share-safe JSON + HTML evidence.">
+  <link rel="canonical" href="https://shengdabai.github.io/AgentProof/">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f1726'/%3E%3Cpath d='M16 5l9 4v7c0 5.5-3.8 9.6-9 11-5.2-1.4-9-5.5-9-11V9l9-4z' fill='none' stroke='%2338bdf8' stroke-width='2.2'/%3E%3Cpath d='M12 16l2.8 2.8L20.5 13' fill='none' stroke='%2334d399' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "AgentProof",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Linux, Windows",
+        "softwareVersion": "0.2.0",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://shengdabai.github.io/AgentProof/",
+        "downloadUrl": "https://github.com/shengdabai/AgentProof",
+        "description": "Local-first delivery verification evidence and bounded rollback guard for AI-assisted coding. Zero runtime dependencies, metadata-only sensitive path guard, scrubbed subprocess environments, and share-safe redacted HTML/JSON reports.",
+        "author": {
+          "@type": "Organization",
+          "name": "ZTurnsGo",
+          "url": "https://zturnsgo.com",
+          "email": "tony@zturnsgo.com"
+        },
+        "offers": [
+          {
+            "@type": "Offer",
+            "name": "AgentProof MIT Core CLI",
+            "price": "0",
+            "priceCurrency": "USD",
+            "url": "https://github.com/shengdabai/AgentProof"
+          },
+          {
+            "@type": "Offer",
+            "name": "AgentProof Pro Kit (Pure-Digital Templates & Workflows)",
+            "price": "29",
+            "priceCurrency": "USD",
+            "url": "https://zturnsgo.com/pricing?pack=agentproof-pro&utm_source=agentproof"
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Does AgentProof upload source code or read .env files?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. AgentProof runs 100% locally with zero network calls. Sensitive paths such as .env*, *.env, private keys, keystores, OAuth credentials, and service-account files are tracked by metadata only and are never read, hashed, or copied."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Will AgentProof restore delete new files created after the snapshot?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Never. Restore is preview-only by default, requires explicit --yes to write backed-up files, verifies SHA-256 digests before and after copy, rejects symlinks, and never automatically deletes files added after the snapshot."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does AgentProof prevent secrets and local paths from leaking into PR reports?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Verification subprocesses run with secret-like environment variables scrubbed by default (opt-in via --pass-env), common token formats are redacted from command arguments and stdout/stderr tails, and --redact-paths replaces host absolute paths with portable labels across manifest.json, report.json, and report.html."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What is included in the free MIT Core CLI versus the $29 Pro Kit?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The complete Python CLI (snapshot, verify, restore, sensitive guards, redaction, JSON and HTML reports) is permanently free under the MIT License. The $29 one-time Pure-Digital Pro Kit provides drop-in verification configs for Python/Node/Docker/Release gates, GitHub Actions PR evidence workflows, and team rollback playbooks via Waffo."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What runtime dependencies does AgentProof require?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Only Python 3.10 or newer. AgentProof uses the Python standard library exclusively, so it installs cleanly in air-gapped or CI environments with zero third-party packages."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l8 4v6c0 5-3.4 8.8-8 10-4.6-1.2-8-5-8-10V6l8-4z"></path>
+            <path d="M9 12l2 2 4-4"></path>
+          </svg>
+        </span>
+        <span>AgentProof</span>
+      </a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="#quickstart">Quick Start</a>
+        <a href="#inspector">Live Inspector</a>
+        <a href="#security">Security</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#faq">FAQ</a>
+        <span id="network-pill" class="net-pill" role="status">Local Ready</span>
+      </nav>
+    </div>
+  </header>
+
+  <div id="offline-banner" class="offline-banner" data-state="offline" role="status" hidden>
+    <div class="container offline-banner-inner">
+      <span><strong>Offline mode active</strong> — AgentProof CLI and this interactive inspector run 100% locally with zero network dependencies.</span>
+      <button id="dismiss-offline-btn" type="button" class="btn btn-sm">Exit Offline Preview</button>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <div class="container hero-grid">
+        <div>
+          <p class="eyebrow">v0.2.0 · MIT Open Source CLI · Python &gt;=3.10 · Zero Dependencies</p>
+          <h1>Verify every AI edit. Keep bounded local rollback.</h1>
+          <p class="lead">
+            Capture an atomically staged baseline before coding agents touch your repo, verify explicit commands, artifacts, and sensitive-path invariants in a scrubbed environment, and ship share-safe JSON + HTML evidence.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#inspector">Explore Live Inspector</a>
+            <a class="btn btn-pro" href="https://zturnsgo.com/pricing?pack=agentproof-pro&amp;utm_source=agentproof" rel="noopener noreferrer">Get Pro Kit — $29</a>
+            <a class="btn" href="https://github.com/shengdabai/AgentProof" rel="noopener noreferrer">GitHub (MIT)</a>
+          </div>
+          <ul class="hero-facts">
+            <li>Zero external dependencies</li>
+            <li>Metadata-only secret guard</li>
+            <li>Preview-first atomic restore</li>
+            <li>Share-safe <code>--redact-paths</code></li>
+          </ul>
+        </div>
+
+        <div id="quickstart" class="terminal-card" aria-label="Quick start commands">
+          <div class="terminal-top">
+            <div class="tab-group" role="tablist" aria-label="CLI workflow steps">
+              <button type="button" class="btn btn-sm" role="tab" data-step="snapshot" aria-selected="true" aria-pressed="true">1. snapshot</button>
+              <button type="button" class="btn btn-sm" role="tab" data-step="verify" aria-selected="false" aria-pressed="false">2. verify</button>
+              <button type="button" class="btn btn-sm" role="tab" data-step="restore" aria-selected="false" aria-pressed="false">3. restore</button>
+            </div>
+            <button id="copy-cmd-btn" type="button" class="btn btn-sm">Copy</button>
+          </div>
+          <pre id="cli-snippet" class="terminal-body">python3 -B agentproof.py snapshot \
+  --project . \
+  --output /tmp/agentproof-baseline \
+  --redact-paths</pre>
+          <div class="terminal-foot">
+            <span id="cli-step-note">Stages into a sibling temp dir and commits atomically via os.replace().</span>
+            <span id="copy-feedback" aria-live="polite"></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="pillars-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="pillars-heading">Built for fail-closed verification, not optimism</h2>
+          <p class="section-sub">Every invariant is enforced in deterministic Python code with zero hidden network calls.</p>
+        </div>
+        <div class="card-grid">
+          <article class="card">
+            <h3>Metadata-Only Secret Guard</h3>
+            <p class="muted">Protects <code>.env*</code>, <code>*.env</code>, <code>id_ed25519*</code>, <code>*.p12</code>, <code>oauth_creds.json</code>, <code>.netrc</code>, <code>.pypirc</code>, and <code>*service-account*.json</code> without ever hashing or copying bytes.</p>
+          </article>
+          <article class="card">
+            <h3>Scrubbed Env &amp; Redaction</h3>
+            <p class="muted">Strips API keys, tokens, and cloud secrets from subprocess environments by default (opt in with <code>--pass-env</code>) and redacts 13 token classes plus host paths.</p>
+          </article>
+          <article class="card">
+            <h3>Single-Pass Atomic Snapshots</h3>
+            <p class="muted">Hashes and copies each eligible file in one stream to eliminate TOCTOU mismatches, then swaps the staging directory via <code>os.replace()</code> with zero orphan dirs.</p>
+          </article>
+          <article class="card">
+            <h3>Preview-First Bounded Restore</h3>
+            <p class="muted">Validates every selected backup's SHA-256 before writing, blocks symlinks and hardlink clobbering, requires explicit <code>--yes</code>, and never auto-deletes added files.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="inspector" class="section" aria-labelledby="inspector-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="inspector-heading">Live Verification Evidence Inspector</h2>
+          <p class="section-sub">Preview how AgentProof reports passing runs, failed gates, partial checks, permission blocks, 120-file paginated diffs, canceled runs, offline behavior, and preview-locked rollbacks.</p>
+        </div>
+
+        <div id="inspector-region" class="inspector-shell" aria-busy="false">
+          <div class="inspector-controls">
+            <div class="control-row" role="group" aria-label="Report scenario presets">
+              <button type="button" class="btn btn-sm" data-scenario="populated" aria-pressed="true">Pass (Self-Check)</button>
+              <button type="button" class="btn btn-sm" data-scenario="error" aria-pressed="false">Failed Gate</button>
+              <button type="button" class="btn btn-sm" data-scenario="partial" aria-pressed="false">Partial / Pending</button>
+              <button type="button" class="btn btn-sm" data-scenario="permission-denied" aria-pressed="false">Permission Denied</button>
+              <button type="button" class="btn btn-sm" data-scenario="large-data" aria-pressed="false">Large Diff (120)</button>
+              <button type="button" class="btn btn-sm" data-scenario="empty" aria-pressed="false">Empty Baseline</button>
+            </div>
+
+            <div class="filter-row">
+              <div class="search-wrap">
+                <label class="muted" for="check-filter">Filter checks / paths:</label>
+                <input id="check-filter" class="search-input" type="search" placeholder="Filter: unittest, .env..." autocomplete="off">
+                <button id="clear-filter-btn" type="button" class="btn btn-sm" hidden>Clear</button>
+              </div>
+              <div class="action-wrap">
+                <button id="simulate-run-btn" type="button" class="btn btn-sm btn-primary">Simulate Verify Run</button>
+                <button id="cancel-run-btn" type="button" class="btn btn-sm btn-danger" data-abort="AbortController" hidden>Cancel Run</button>
+                <button id="toggle-offline-btn" type="button" class="btn btn-sm" aria-pressed="false">Preview Offline</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="inspector-status-line" class="muted" aria-live="polite" style="font-size:13px;margin-bottom:12px;"></div>
+
+          <div class="metric-grid" aria-label="Scenario metrics">
+            <div class="metric-card">
+              <div id="metric-verdict" class="metric-value"><span class="badge badge-pass">PASS</span></div>
+              <div class="metric-label">Verdict</div>
+            </div>
+            <div class="metric-card">
+              <div id="metric-checks" class="metric-value">6 / 6</div>
+              <div class="metric-label">Checks Passing</div>
+            </div>
+            <div class="metric-card">
+              <div id="metric-sensitive" class="metric-value">0</div>
+              <div class="metric-label">Sensitive Changes</div>
+            </div>
+            <div class="metric-card">
+              <div id="metric-changes" class="metric-value">0</div>
+              <div class="metric-label">Changed Files</div>
+            </div>
+          </div>
+
+          <div id="loading-state" class="state-panel" hidden>
+            <p class="state-title">Running verification checks locally…</p>
+            <p class="muted" style="font-size:13px;margin-bottom:12px;">Scrubbing environment variables, executing configured commands, and hashing post-run file tree.</p>
+            <div class="skeleton-stack" aria-hidden="true">
+              <div class="skeleton skeleton-mid"></div>
+              <div class="skeleton"></div>
+              <div class="skeleton skeleton-short"></div>
+            </div>
+          </div>
+
+          <div id="interrupted-state" class="state-panel state-warn" role="status" hidden>
+            <p class="state-title">Verification run canceled</p>
+            <p class="muted">The in-flight run was aborted cleanly via <code>AbortController</code>. No partial snapshot or corrupt report files were written.</p>
+            <button id="retry-run-btn" type="button" class="btn btn-sm">Run Again</button>
+          </div>
+
+          <div id="error-state" class="state-panel state-error" role="alert" hidden>
+            <p class="state-title">Verification failed (exit code 2)</p>
+            <p id="error-detail" class="muted"></p>
+          </div>
+
+          <div id="permission-denied-state" class="state-panel state-error" role="alert" hidden>
+            <p class="state-title">Permission denied / Sensitive Guard Triggered (403)</p>
+            <p class="muted">Artifact check refused to open <code>gcp-credentials.json</code> and <code>id_ed25519</code>: sensitive files remain strictly metadata-only and unreadable by verification rules.</p>
+          </div>
+
+          <div id="partial-state" class="state-panel state-warn" role="status" hidden>
+            <p class="state-title">Partial completion — 1 check pending</p>
+            <p class="muted">Fast unit checks completed while the WebP visual artifact check is still pending. Final verdict stays held until all configured checks finish.</p>
+          </div>
+
+          <div id="empty-state" class="state-panel" hidden>
+            <p class="state-title">No matching verification items</p>
+            <p id="empty-reason" class="muted">No commands, artifacts, or diff paths match your current filter.</p>
+            <button id="reset-empty-btn" type="button" class="btn btn-sm">Reset Filter &amp; Scenario</button>
+          </div>
+
+          <div id="inspector-results" data-renderer="renderItem">
+            <div class="table-wrap" role="region" aria-label="Inspection results table" tabindex="0">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Type &amp; Check</th>
+                    <th>Status</th>
+                    <th>Target / Command</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody id="results-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="pagination-bar" class="pagination-bar" data-page-size="10" hidden>
+            <span id="pagination-info" class="muted">Showing 1–10 of 120 items (page size 10)</span>
+            <div class="pagination-actions">
+              <button id="prev-page-btn" type="button" class="btn btn-sm" disabled aria-disabled="true">Previous</button>
+              <span id="page-indicator" class="muted">Page 1 / 12</span>
+              <button id="next-page-btn" type="button" class="btn btn-sm">Next</button>
+            </div>
+          </div>
+
+          <div class="restore-box">
+            <strong>Bounded Restore Guard Preview (<code>restore --path agentproof.py</code>)</strong>
+            <p class="muted" style="font-size:13px;margin:4px 0 0;">Restore defaults to read-only preview. Newly created files are never deleted, and sensitive files are skipped.</p>
+            <div class="restore-controls">
+              <label class="checkbox-label">
+                <input id="confirm-restore-yes" type="checkbox">
+                <span>I reviewed the restore plan and explicitly confirm <code>--yes</code></span>
+              </label>
+              <button id="apply-restore-btn" type="button" class="btn btn-sm btn-primary" disabled aria-disabled="true">Apply Restore (--yes)</button>
+            </div>
+            <p id="restore-feedback" class="muted" aria-live="polite" style="font-size:13px;margin:8px 0 0;"></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="security" class="section" aria-labelledby="security-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="security-heading">Security Coverage &amp; Exit Codes</h2>
+          <p class="section-sub">Explicit boundaries designed for repositories edited by autonomous coding agents.</p>
+        </div>
+        <div class="table-wrap" role="region" aria-label="Security controls matrix" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th>Layer</th>
+                <th>Default Behavior</th>
+                <th>Escape Hatch / Flag</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Sensitive files</strong></td>
+                <td>Metadata-only for <code>*.env</code>, <code>.env*</code>, <code>id_ed25519*</code>, <code>id_ecdsa*</code>, <code>id_rsa*</code>, <code>*.p12</code>/<code>*.pfx</code>/<code>*.jks</code>/<code>*.keystore</code>, <code>oauth_creds.json</code>, <code>mcp_oauth_tokens.json</code>, <code>.netrc</code>, <code>.pypirc</code>, <code>*service-account*.json</code>, <code>gcp-credentials.json</code>, <code>app_secrets.json</code>.</td>
+                <td>Extend via <code>--sensitive-pattern</code> (defaults cannot be disabled).</td>
+              </tr>
+              <tr>
+                <td><strong>Subprocess env</strong></td>
+                <td>Scrubs <code>*KEY*</code>, <code>*SECRET*</code>, <code>*TOKEN*</code>, <code>*PASS*</code>, <code>*AUTH*</code>, <code>*CRED*</code>, <code>AWS_*</code>, <code>ANTHROPIC_*</code>, <code>OPENAI_*</code>, <code>GEMINI_*</code>, <code>GITHUB_*</code>, <code>STRIPE_*</code>, <code>WAFFO_*</code>.</td>
+                <td>Opt in specific vars via <code>--pass-env VAR</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Token redactor</strong></td>
+                <td>Masks GitHub (<code>ghp_</code>/<code>gh[ousr]_</code>/<code>github_pat_</code>), Google (<code>AIza*</code>), AWS (<code>AKIA*</code>), Bearer tokens, JWTs (<code>eyJ*</code>), Stripe (<code>sk_live_</code>/<code>sk_test_</code>/<code>whsec_</code>), PEM keys, URL credentials.</td>
+                <td>Always on across argv, errors, stdout, stderr.</td>
+              </tr>
+              <tr>
+                <td><strong>Config &amp; host paths</strong></td>
+                <td>Rejects unknown top-level/check keys and empty check lists.</td>
+                <td><code>--allow-empty-checks</code> and <code>--redact-paths</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>CLI exit codes</strong></td>
+                <td><code>0</code> = PASS / success · <code>1</code> = config/input/runtime error (JSON on stderr) · <code>2</code> = verification ran and returned FAIL.</td>
+                <td>CI-native deterministic exit status.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing" class="section" aria-labelledby="pricing-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="pricing-heading">Simple, Honest Licensing</h2>
+          <p class="section-sub">The entire local CLI is MIT-licensed and free forever. Buy the Pure-Digital Pro Kit if you want drop-in configs, CI workflows, and team rollback playbooks ready in minutes.</p>
+        </div>
+        <div class="pricing-grid">
+          <article class="price-card">
+            <div>
+              <span class="badge badge-pass">OPEN SOURCE</span>
+              <h3 style="margin-top:10px;">MIT Core CLI</h3>
+              <div class="price-amount">$0 <span class="price-period">/ forever · MIT License</span></div>
+              <p class="muted">Complete local verification &amp; rollback CLI with zero telemetry or restrictions.</p>
+              <ul class="check-list">
+                <li>Full <code>snapshot</code>, <code>verify</code>, and <code>restore</code> CLI</li>
+                <li>Metadata-only sensitive-path guard &amp; 13-pattern redactor</li>
+                <li>Scrubbed subprocess env with <code>--pass-env</code> &amp; <code>--redact-paths</code></li>
+                <li>Self-contained responsive HTML + JSON evidence reports</li>
+                <li>Python &gt;=3.10 stdlib only, installable via <code>pip install .</code></li>
+              </ul>
+            </div>
+            <a class="btn" href="https://github.com/shengdabai/AgentProof" rel="noopener noreferrer">Download on GitHub</a>
+          </article>
+
+          <article class="price-card price-card-featured">
+            <div>
+              <span class="badge badge-pass">PURE-DIGITAL KIT</span>
+              <h3 style="margin-top:10px;">AgentProof Pro Kit</h3>
+              <div class="price-amount">$29 <span class="price-period">/ one-time via Waffo</span></div>
+              <p class="muted">Instant digital download of battle-tested configs, GitHub Actions packs, and SOPs — no subscription, no SaaS lock-in.</p>
+              <ul class="check-list">
+                <li>Everything in MIT Core CLI</li>
+                <li>Drop-in verification configs for Python, Node/TS, Docker &amp; Release gates</li>
+                <li>GitHub Actions PR evidence comment + artifact upload workflow packs</li>
+                <li>Hardened sensitive-pattern &amp; compliance policy presets</li>
+                <li>Team handoff checklists &amp; incident rollback playbooks</li>
+              </ul>
+            </div>
+            <a class="btn btn-pro" href="https://zturnsgo.com/pricing?pack=agentproof-pro&amp;utm_source=agentproof" rel="noopener noreferrer">Get Pro Kit ($29) via Waffo</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="section" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="faq-heading">Frequently Asked Questions</h2>
+        </div>
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Does AgentProof upload source code or read .env files?</summary>
+            <p>No. AgentProof runs 100% locally with zero network calls. Sensitive paths (<code>.env*</code>, <code>*.env</code>, private keys, keystores, OAuth credentials, and service-account files) are tracked by metadata only and are never read, hashed, or copied.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Will AgentProof restore delete new files created after the snapshot?</summary>
+            <p>Never. Restore is preview-only by default, requires explicit <code>--yes</code> to write backed-up files, verifies SHA-256 digests before and after copy, rejects symlinks, and never automatically deletes files added after the snapshot.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How does AgentProof prevent secrets and local paths from leaking into PR reports?</summary>
+            <p>Verification subprocesses run with secret-like environment variables scrubbed by default (opt in with <code>--pass-env</code>), common token formats are redacted from command arguments and stdout/stderr tails, and <code>--redact-paths</code> replaces host absolute paths with portable labels across <code>manifest.json</code>, <code>report.json</code>, and <code>report.html</code>.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What is included in the free MIT Core CLI versus the $29 Pro Kit?</summary>
+            <p>The complete Python CLI (<code>snapshot</code>, <code>verify</code>, <code>restore</code>, sensitive guards, redaction, JSON and HTML reports) is permanently free under the MIT License. The $29 one-time Pure-Digital Pro Kit delivers ready-to-drop verification configs, GitHub Actions PR evidence workflows, and team rollback playbooks via Waffo.</p>
+          </details>
+          <details class="faq-item">
+            <summary>What runtime dependencies does AgentProof require?</summary>
+            <p>Only Python 3.10 or newer. AgentProof uses the Python standard library exclusively, so it installs cleanly in air-gapped or CI environments with zero third-party packages.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>AgentProof v0.2.0 · MIT License · Local-first delivery verification</span>
+      <div class="footer-links">
+        <a href="https://github.com/shengdabai/AgentProof" rel="noopener noreferrer">GitHub</a>
+        <a href="https://zturnsgo.com" rel="noopener noreferrer">zturnsgo.com</a>
+        <a href="https://zturnsgo.com/pricing?pack=agentproof-pro&amp;utm_source=agentproof" rel="noopener noreferrer">Pro Kit ($29)</a>
+        <a href="mailto:tony@zturnsgo.com">tony@zturnsgo.com</a>
+        <a href="llms.txt">llms.txt</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+{
+  "commands": [
+    {
+      "name": "CLI version smoke check",
+      "argv": ["python3", "-B", "agentproof.py", "--version"],
+      "cwd": ".",
+      "timeout": 30
+    },
+    {
+      "name": "Python unit test suite",
+      "argv": ["python3", "-B", "-m", "unittest", "discover", "-s", "tests", "-v"],
+      "cwd": ".",
+      "timeout": 120
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "AgentProof CLI module",
+      "path": "agentproof.py",
+      "min_bytes": 1000
+    },
+    {
+      "name": "Python package metadata",
+      "path": "pyproject.toml",
+      "min_bytes": 200
+    },
+    {
+      "name": "Interactive docs landing page",
+      "path": "docs/index.html",
+      "min_bytes": 1000
+    },
+    {
+      "name": "Repository README",
+      "path": "README.md",
+      "min_bytes": 500
+    }
+  ]
+}

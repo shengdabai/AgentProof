@@ -1,0 +1,54 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentproof"
+version = "0.2.0"
+description = "Local-first delivery verification evidence and bounded rollback guard for AI-assisted coding."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [
+  { name = "ZTurnsGo", email = "tony@zturnsgo.com" },
+]
+keywords = [
+  "ai-coding",
+  "verification",
+  "rollback",
+  "snapshot",
+  "cli",
+  "security",
+  "audit",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Software Development :: Testing",
+  "Topic :: Security",
+]
+dependencies = []
+
+[project.scripts]
+agentproof = "agentproof:main"
+
+[project.urls]
+Homepage = "https://zturnsgo.com"
+Documentation = "https://shengdabai.github.io/AgentProof/"
+Repository = "https://github.com/shengdabai/AgentProof"
+Issues = "https://github.com/shengdabai/AgentProof/issues"
+Changelog = "https://github.com/shengdabai/AgentProof/blob/main/CHANGELOG.md"
+Security = "https://github.com/shengdabai/AgentProof/blob/main/SECURITY.md"
+"Pro Kit" = "https://zturnsgo.com/pricing?pack=agentproof-pro&utm_source=agentproof"
+
+[tool.setuptools]
+py-modules = ["agentproof"]
