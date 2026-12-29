@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://shengdabai.github.io/AgentProof/sitemap.xml
